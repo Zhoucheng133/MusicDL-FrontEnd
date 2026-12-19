@@ -22,9 +22,22 @@
   let downloadingSong = $state('')
   let deletingSong = $state('')
   let confirmDeleteSong = $state('')
+  let selectedSongs = $state<string[]>([])
+  let batchDeleting = $state(false)
+  let batchDeleteError = $state('')
+  let selectAllCheckbox = $state<HTMLInputElement | undefined>(undefined)
+
+  const hasSelection = $derived(selectedSongs.length > 0)
+  const allSelected = $derived(songs.length > 0 && selectedSongs.length === songs.length)
 
   onMount(() => {
     void loadList()
+  })
+
+  $effect(() => {
+    if (selectAllCheckbox) {
+      selectAllCheckbox.indeterminate = hasSelection && !allSelected
+    }
   })
 
   function getErrorMessage(error: unknown) {
@@ -84,6 +97,7 @@
 
   async function loadList() {
     errorMessage = ''
+    batchDeleteError = ''
     isLoading = true
 
     try {
@@ -100,20 +114,99 @@
       errorMessage = getErrorMessage(error)
       songs = []
     } finally {
+      selectedSongs = []
       isLoading = false
     }
   }
 
+  function isBusy() {
+    return Boolean(downloadingSong || deletingSong || batchDeleting)
+  }
+
   function goToSearch() {
-    if (downloadingSong || deletingSong) {
+    if (isBusy()) {
       return
     }
 
     onNavigate('/search')
   }
 
+  function toggleSongSelection(song: string, selected: boolean) {
+    if (isBusy()) {
+      return
+    }
+
+    selectedSongs = selected
+      ? [...selectedSongs, song]
+      : selectedSongs.filter((item) => item !== song)
+  }
+
+  function toggleSelectAll(event: Event) {
+    if (isBusy()) {
+      return
+    }
+
+    selectedSongs = (event.currentTarget as HTMLInputElement).checked ? [...songs] : []
+  }
+
+  function handleBatchDelete() {
+    if (isBusy() || !hasSelection) {
+      return
+    }
+
+    const modal = document.getElementById('batch_delete_modal') as HTMLDialogElement | null
+    modal?.showModal()
+  }
+
+  async function confirmBatchDelete() {
+    if (batchDeleting || selectedSongs.length === 0) {
+      return
+    }
+
+    const deletedSongs: string[] = []
+    const failedSongs: string[] = []
+
+    batchDeleting = true
+    batchDeleteError = ''
+
+    try {
+      for (const song of [...selectedSongs]) {
+        const { artist, name } = parseSong(song)
+
+        try {
+          const response = await apiDeleteWithRefresh<string[] | string>('/api/del', {
+            params: {
+              artist,
+              name,
+            },
+          })
+
+          if (response.data.ok) {
+            deletedSongs.push(song)
+          } else {
+            failedSongs.push(song)
+          }
+        } catch {
+          failedSongs.push(song)
+        }
+      }
+
+      songs = songs.filter((song) => !deletedSongs.includes(song))
+      selectedSongs = selectedSongs.filter((song) => !deletedSongs.includes(song))
+
+      if (failedSongs.length > 0) {
+        batchDeleteError = `已删除 ${deletedSongs.length} 首，${failedSongs.length} 首删除失败：${failedSongs.join('、')}`
+      }
+    } finally {
+      batchDeleting = false
+
+      const modal = document.getElementById('batch_delete_modal') as HTMLDialogElement | null
+      modal?.close()
+    }
+  }
+
   async function handleDownload(song: string) {
-    if (downloadingSong || deletingSong) {
+    if (isBusy()) {
       return
     }
 
@@ -140,7 +233,7 @@
   }
 
   function handleDelete(song: string) {
-    if (downloadingSong || deletingSong) {
+    if (isBusy()) {
       return
     }
 
@@ -179,6 +272,7 @@
       }
 
       songs = songs.filter((item) => item !== song)
+      selectedSongs = selectedSongs.filter((item) => item !== song)
     } catch {
       errorMessage = '删除失败，请稍后重试'
     } finally {
@@ -204,7 +298,7 @@
       <h1>列表</h1>
       <div class="flex items-center gap-5">
         <nav class="list-tabs" aria-label="页面导航">
-          <button class="list-tab" type="button" onclick={goToSearch} disabled={Boolean(downloadingSong)}>搜索</button>
+          <button class="list-tab" type="button" onclick={goToSearch} disabled={isBusy()}>搜索</button>
           <button class="list-tab active" type="button">列表</button>
         </nav>
         <button class="btn btn-square" aria-label="注销" onclick={logout}>
@@ -213,6 +307,10 @@
       </div>
     </header>
 
+    {#if batchDeleteError}
+      <p class="list-error batch-delete-error">{batchDeleteError}</p>
+    {/if}
+
     {#if isLoading}
       <div class="list-state">
         <span class="loading loading-spinner loading-md" aria-label="正在加载"></span>
@@ -220,16 +318,50 @@
     {:else if errorMessage}
       <p class="list-error">{errorMessage}</p>
     {:else if songs.length > 0}
+      <div class="list-toolbar">
+        <label class="select-all">
+          <input
+            bind:this={selectAllCheckbox}
+            type="checkbox"
+            class="checkbox checkbox-sm"
+            checked={allSelected}
+            onchange={toggleSelectAll}
+            disabled={isBusy()}
+            aria-label="全选歌曲"
+          />
+          <span>全选</span>
+        </label>
+        <span class="selected-count">已选中 {selectedSongs.length} 首</span>
+        <button
+          class="btn btn-outline btn-error batch-delete"
+          type="button"
+          onclick={handleBatchDelete}
+          disabled={!hasSelection || isBusy()}
+        >
+          {batchDeleting ? '删除中...' : `删除选中（${selectedSongs.length}）`}
+        </button>
+      </div>
+
       <section class="song-list" aria-label="歌曲列表">
-        {#each songs as song}
-          <article class="song-list-item">
-            <span>{song}</span>
-            <div class="flex gap-2">
+        {#each songs as song (song)}
+          <article class="song-list-item" class:selected={selectedSongs.includes(song)}>
+            <label class="song-select">
+              <input
+                type="checkbox"
+                class="checkbox checkbox-sm"
+                checked={selectedSongs.includes(song)}
+                onchange={(event) => toggleSongSelection(song, event.currentTarget.checked)}
+                disabled={isBusy()}
+                aria-label={`选择 ${song}`}
+              />
+              <span class="song-name">{song}</span>
+            </label>
+            <div class="flex gap-2 song-actions">
               <button
                 class="btn btn-outline song-download"
                 type="button"
                 onclick={() => handleDownload(song)}
-                disabled={Boolean(downloadingSong)}
+                disabled={isBusy()}
               >
                 {downloadingSong === song ? '下载中...' : '下载'}
               </button>
@@ -237,7 +369,7 @@
                 class="btn btn-outline btn-error song-delete"
                 type="button"
                 onclick={() => handleDelete(song)}
-                disabled={Boolean(downloadingSong || deletingSong)}
+                disabled={isBusy()}
               >
                 {deletingSong === song ? '删除中...' : '删除'}
               </button>
@@ -277,6 +409,39 @@
         disabled={Boolean(deletingSong)}
       >
         {deletingSong ? '删除中...' : '确认删除'}
+      </button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="batch_delete_modal" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-bold">批量删除</h3>
+
+    <p class="py-4">确定要删除选中的 {selectedSongs.length} 首歌曲吗？</p>
+
+    <ul class="batch-delete-list">
+      {#each selectedSongs as song (song)}
+        <li class="break-all">{song}</li>
+      {/each}
+    </ul>
+
+    <div class="modal-action">
+      <form method="dialog">
+        <button
+          class="btn"
+          disabled={batchDeleting}
+        >
+          取消
+        </button>
+      </form>
+
+      <button
+        class="btn btn-error"
+        onclick={confirmBatchDelete}
+        disabled={batchDeleting}
+      >
+        {batchDeleting ? '删除中...' : '确认删除'}
       </button>
     </div>
   </div>
