@@ -141,6 +141,14 @@
       : selectedSongs.filter((item) => item !== song)
   }
 
+  function handleItemClick(event: MouseEvent, song: string) {
+    if ((event.target as HTMLElement).closest('button, input')) {
+      return
+    }
+
+    toggleSongSelection(song, !selectedSongs.includes(song))
+  }
+
   function toggleSelectAll(event: Event) {
     if (isBusy()) {
       return
@@ -344,18 +352,25 @@
 
       <section class="song-list" aria-label="歌曲列表">
         {#each songs as song (song)}
-          <article class="song-list-item" class:selected={selectedSongs.includes(song)}>
-            <label class="song-select">
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <article
+            class="song-list-item"
+            class:selected={selectedSongs.includes(song)}
+            onclick={(event) => handleItemClick(event, song)}
+          >
+            <div class="song-select">
               <input
                 type="checkbox"
                 class="checkbox checkbox-sm"
                 checked={selectedSongs.includes(song)}
+                onclick={(event) => event.stopPropagation()}
                 onchange={(event) => toggleSongSelection(song, event.currentTarget.checked)}
                 disabled={isBusy()}
                 aria-label={`选择 ${song}`}
               />
               <span class="song-name">{song}</span>
-            </label>
+            </div>
             <div class="flex gap-2 song-actions">
               <button
                 class="btn btn-outline song-download"
