@@ -147,10 +147,13 @@
   <main class="loading-shell">
     <span class="loading loading-spinner loading-md" aria-label="正在加载"></span>
   </main>
-{:else if currentPath === '/list'}
-  <ListPage onNavigate={navigate} />
-{:else if currentPath === '/search'}
-  <SearchPage onNavigate={navigate} />
+{:else if isAuthenticatedPage(currentPath)}
+  <div hidden={currentPath !== '/search'}>
+    <SearchPage onNavigate={navigate} />
+  </div>
+  {#if currentPath === '/list'}
+    <ListPage onNavigate={navigate} />
+  {/if}
 {:else if currentPath === '/register'}
   <RegisterPage onAuthenticated={handleAuthenticated} onNavigate={navigate} />
 {:else}
