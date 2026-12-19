@@ -1,6 +1,6 @@
 <script lang="ts">
   import axios from 'axios'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { apiGetWithRefresh, apiPostWithRefresh, type ApiResponse } from '../lib/api'
   import '../styles/SearchPage.css'
 
@@ -54,6 +54,8 @@
   let results = $state<SearchResult[]>([])
   let errorMessage = $state('')
   let hasSearched = $state(false)
+  let hasSearchResult = $state(false)
+  let hasSearchError = $state(false)
   let isSearching = $state(false)
   let isDownloading = $state(false)
   let isConverting = $state(false)
@@ -62,9 +64,42 @@
   let progressTimer: number | undefined
   let convertTimer: number | undefined
 
+  const baseTitle = document.title
+  let isPageHidden = $state(document.hidden)
+
+  const titleNotice = $derived(
+    isSearching
+      ? '🔍 搜索中...'
+      : hasSearchResult
+        ? hasSearchError
+          ? '搜索失败'
+          : results.length > 0
+            ? `✅ 搜索完成（${results.length} 条结果）`
+            : '✅ 搜索完成（无结果）'
+        : '',
+  )
+
+  onMount(() => {
+    function handleVisibilityChange() {
+      isPageHidden = document.hidden
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      document.title = baseTitle
+    }
+  })
+
+  $effect(() => {
+    document.title = isPageHidden && titleNotice ? `${titleNotice} - ${baseTitle}` : baseTitle
+  })
+
   onDestroy(() => {
     stopProgressPolling()
     stopConvertPolling()
+    document.title = baseTitle
   })
 
   function getErrorMessage(error: unknown) {
@@ -239,6 +274,8 @@
     errorMessage = ''
     isSearching = true
     hasSearched = true
+    hasSearchResult = false
+    hasSearchError = false
 
     try {
       const token = localStorage.getItem('token') || ''
@@ -259,12 +296,16 @@
           if (!result.ok) {
             errorMessage = typeof result.message === 'string' ? result.message : '搜索失败'
             results = []
+            hasSearchError = true
           } else {
             results = Array.isArray(result.message) ? result.message : []
           }
+          hasSearchResult = true
         } catch (error) {
           errorMessage = '搜索失败，请稍后重试'
           results = []
+          hasSearchResult = true
+          hasSearchError = true
         } finally {
           isSearching = false
           socket.close()
@@ -274,6 +315,8 @@
       socket.onerror = () => {
         errorMessage = 'WebSocket 连接失败'
         results = []
+        hasSearchResult = true
+        hasSearchError = true
         isSearching = false
         socket.close()
       }
@@ -285,6 +328,8 @@
     } catch (error) {
       errorMessage = '搜索失败，请稍后重试'
       results = []
+      hasSearchResult = true
+      hasSearchError = true
     }
   }
 
